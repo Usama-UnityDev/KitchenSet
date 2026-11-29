@@ -5629,7 +5629,7 @@ MonoBehaviour:
   - {fileID: 1190837062}
   - {fileID: 731822}
   - {fileID: 654804364}
-  previewRecipeIndex: 2
+  previewRecipeIndex: -1
   loadingPanel: {fileID: 1483113190}
   loadingDelay: 0.7
   loadingDuration: 0.7
@@ -5663,8 +5663,6 @@ MonoBehaviour:
   nextModeRequested:
     m_PersistentCalls:
       m_Calls: []
-  chefSprite: {fileID: 21300000, guid: bd532328d3baf0443939201ea17aaa10, type: 2}
-  chefModelShader: {fileID: 4800000, guid: c4cc354f1f1d448f835cdffab46f9111, type: 3}
   presentationSpriteShader: {fileID: 4800000, guid: c4cc354f1f1d448f835cdffab46f9222, type: 3}
   nextModeScene: Juice
   winPanel: {fileID: 1330882873}
@@ -5672,7 +5670,9 @@ MonoBehaviour:
   winPhotograph: {fileID: 1223830143}
   winPhotoAspect: {fileID: 1223830140}
   nextModeButton: {fileID: 1674451477}
-  glassExitDelay: 0.35
+  glassExitDelay: 0.12
+  glassExitDuration: 1.2
+  glassExitOvershoot: 0.25
 --- !u!114 &681256656
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5705,6 +5705,10 @@ MonoBehaviour:
     - {fileID: 21300000, guid: 4bed112ce82911943b04d390d870ea2a, type: 3}
     - {fileID: 21300000, guid: cee8651b8d8af9441a03604c8a479565, type: 3}
     entryDirection: 2
+    shaftCenters:
+    - 0.28
+    - 0.3
+    - 0.27
   - name: Lemon
     button: {fileID: 695432700}
     target: {fileID: 406593604}
@@ -5713,6 +5717,7 @@ MonoBehaviour:
     - {fileID: 21300000, guid: 31ad93115637c774f9c44de8db2a2f3c, type: 3}
     - {fileID: 21300000, guid: 048b866bb7d7e804d863cfa637732a53, type: 3}
     entryDirection: 1
+    shaftCenters: []
   - name: Umb
     button: {fileID: 1017985705}
     target: {fileID: 359612950}
@@ -5721,6 +5726,7 @@ MonoBehaviour:
     - {fileID: 21300000, guid: c2bb37c9ee2ae9a48a5aa542e57a23df, type: 3}
     - {fileID: 21300000, guid: 5d825031b75c9854f9d687ca404c2918, type: 3}
     entryDirection: 0
+    shaftCenters: []
   handSprite: {fileID: 21300000, guid: 154ec27406e46984c983da25664e5a30, type: 2}
   slideDuration: 0.55
 --- !u!1 &695432696
@@ -10537,7 +10543,7 @@ Transform:
   m_GameObject: {fileID: 1593472492}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0.39, y: 1.6, z: 0}
+  m_LocalPosition: {x: 0, y: 1.6, z: 0}
   m_LocalScale: {x: 0.6, y: 0.6, z: 0.6}
   m_ConstrainProportionsScale: 1
   m_Children: []

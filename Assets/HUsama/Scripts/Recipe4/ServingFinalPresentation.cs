@@ -1,243 +1,148 @@
 using System.Collections;
+using System.Collections.Generic;
 using DG.Tweening;
 using UnityEngine;
 using UnityEngine.Events;
-using UnityEngine.UI;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
-/// <summary>Stages the chef offering and captures the completion photograph.</summary>
+/// <summary>Owns finale artwork, crops the completion photo and displays the scene's win card.</summary>
 public abstract class ServingFinalPresentation : MonoBehaviour
 {
     [SerializeField] private UnityEvent nextModeRequested = new UnityEvent();
-    [SerializeField] private Sprite chefSprite;
-    [SerializeField] private Shader chefModelShader;
     [SerializeField] private Shader presentationSpriteShader;
     [SerializeField] private string nextModeScene = "Home";
-    [Header("Scene Win Panel (UIs / Canvas / WIN PANEL)")]
+    [Header("Scene Win Panel")]
     [SerializeField] private GameObject winPanel;
     [SerializeField] private RectTransform winCard;
     [SerializeField] private RawImage winPhotograph;
     [SerializeField] private AspectRatioFitter winPhotoAspect;
     [SerializeField] private Button nextModeButton;
-    private Transform display;
-    private Bounds displayBounds;
+
+    private readonly List<Object> ownedAssets = new List<Object>();
     private Texture2D photograph;
-    private Transform chef;
-    private Transform servingRig;
-    private ServingChefRig chefRig;
-    private readonly System.Collections.Generic.List<Material> chefMaterials = new System.Collections.Generic.List<Material>();
-    private bool presenting, navigating;
-    private Sequence offering;
+    private bool navigating;
+
     public Texture2D Photograph => photograph;
+    protected Transform Stage { get; private set; }
+    protected Sequence Timeline { get; set; }
 
     protected void Awake()
     {
         if (winPanel != null) winPanel.SetActive(false);
     }
 
-    protected void BuildServedItem(Transform source, SpriteRenderer servingSurface, bool drink)
+    protected Transform CreateStage(string stageName)
     {
-        Camera camera = Camera.main;
-        display = new GameObject(drink ? "Chef carrying the juice" : "Chef carrying the player's cake").transform;
-        servingRig = new GameObject(drink ? "Held decorated glass" : "Held plate and decorated cake").transform;
-        servingRig.SetParent(display, false);
-        Transform cake = drink ? CopyDrinkVisuals(source, servingRig) : Instantiate(source, servingRig, false);
-        cake.name = drink ? "Player decorated juice glass" : "Player decorated cake";
-        cake.gameObject.SetActive(true);
-        foreach (Animator animator in cake.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
-        foreach (Collider2D collider in cake.GetComponentsInChildren<Collider2D>(true)) collider.enabled = false;
-        SpriteRenderer[] originals = drink ? cake.GetComponentsInChildren<SpriteRenderer>(true) : source.GetComponentsInChildren<SpriteRenderer>(true);
-        SpriteRenderer[] copies = cake.GetComponentsInChildren<SpriteRenderer>(true);
-        for (int i = 0; i < originals.Length; i++)
-        {
-            var block = new MaterialPropertyBlock();
-            originals[i].GetPropertyBlock(block);
-            copies[i].SetPropertyBlock(block);
-            var spriteMaterial = new Material(presentationSpriteShader);
-            if (drink)
-                spriteMaterial.SetInt("_DepthTest", (int)UnityEngine.Rendering.CompareFunction.LessEqual);
-            copies[i].sharedMaterial = spriteMaterial;
-            chefMaterials.Add(spriteMaterial);
-            copies[i].sortingLayerID = servingSurface.sortingLayerID;
-            copies[i].sortingOrder = originals[i].sortingOrder + 100;
-        }
-
-        GameObject model = Resources.Load<GameObject>("KitchenServingChef");
-        if (model == null || chefModelShader == null)
-            throw new System.InvalidOperationException("Import KitchenServingChef.dae and assign the serving chef shader.");
-        chef = Instantiate(model, display, false).transform;
-        chef.name = "Two-handed kitchen chef";
-        chef.localRotation = Quaternion.Euler(0f, 180f, 0f);
-        foreach (Animator animator in chef.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
-        foreach (Renderer visual in chef.GetComponentsInChildren<Renderer>())
-        {
-            Material[] sourceMaterials = visual.sharedMaterials;
-            var materials = new Material[sourceMaterials.Length];
-            for (int i = 0; i < materials.Length; i++)
-            {
-                materials[i] = new Material(chefModelShader);
-                materials[i].mainTexture = sourceMaterials[i].mainTexture;
-                chefMaterials.Add(materials[i]);
-            }
-            visual.sharedMaterials = materials;
-            visual.sortingLayerID = servingSurface.sortingLayerID;
-            visual.sortingOrder = 98;
-            if (visual is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
-        }
-        Bounds fullChef = CombinedBounds(chef);
-        float visibleFraction = 0.57f;
-        float chefHeight = camera.orthographicSize * 1.4f;
-        chef.localScale *= chefHeight / (fullChef.size.y * visibleFraction);
-        fullChef = CombinedBounds(chef);
-        float waist = fullChef.min.y + fullChef.size.y * (1f - visibleFraction);
-        chefRig = chef.gameObject.AddComponent<ServingChefRig>();
-        chefRig.WaistLocalY = chef.InverseTransformPoint(new Vector3(chef.position.x, waist, chef.position.z)).y;
-        Bounds chefBounds = fullChef;
-        chefBounds.SetMinMax(new Vector3(fullChef.min.x, waist, fullChef.min.z), fullChef.max);
-
-        Bounds cakeBounds = CombinedBounds(cake);
-        float fit = Mathf.Min(chefHeight * (drink ? 0.45f : 0.34f) / cakeBounds.size.y, chefBounds.size.x * (drink ? 0.52f : 0.86f) / cakeBounds.size.x);
-        cake.localScale *= fit;
-        cakeBounds = CombinedBounds(cake);
-
-        Vector3 grip = new Vector3(chefBounds.center.x, chefBounds.min.y + chefHeight * 0.24f, chef.position.z - 0.3f);
-        if (drink)
-        {
-            SpriteRenderer glassBody = null;
-            foreach (SpriteRenderer visual in copies)
-                if (visual.name == "front") { glassBody = visual; break; }
-            if (glassBody == null) throw new System.InvalidOperationException("The juice glass needs its front sprite for the two-hand grip.");
-            Bounds body = CakeToolScreenBounds.VisibleBounds(glassBody);
-            grip.z = chefBounds.min.z - 0.08f;
-            cake.position += grip - new Vector3(body.center.x, body.min.y + body.size.y * 0.24f, body.center.z);
-            chefRig.Initialize(cake, glassBody, gripGlass: true);
-        }
-        else
-        {
-            Transform plateTransform = new GameObject("Serving plate held by both hands").transform;
-            plateTransform.SetParent(servingRig, false);
-            SpriteRenderer plate = plateTransform.gameObject.AddComponent<SpriteRenderer>();
-            plate.sprite = servingSurface.sprite;
-            var plateMaterial = new Material(presentationSpriteShader);
-            plate.sharedMaterial = plateMaterial;
-            chefMaterials.Add(plateMaterial);
-            plate.sortingLayerID = servingSurface.sortingLayerID;
-            plate.sortingOrder = 99;
-            Bounds plateBounds = CakeToolScreenBounds.VisibleBounds(plate);
-            float plateScale = cakeBounds.size.x * 1.18f / plateBounds.size.x;
-            // The original plate artwork is almost circular; the serving view needs an ellipse.
-            plateTransform.localScale = new Vector3(plateScale, plateScale * 0.48f, plateScale);
-            plateBounds = CakeToolScreenBounds.VisibleBounds(plate);
-            plateTransform.position += grip - plateBounds.center;
-            plateBounds = CakeToolScreenBounds.VisibleBounds(plate);
-            // The cake's bottom ellipse overlaps the inner plate, leaving just the rim visible.
-            Vector3 cakeBase = new Vector3(cakeBounds.center.x, cakeBounds.min.y, cakeBounds.center.z);
-            Vector3 landing = new Vector3(plateBounds.center.x, plateBounds.center.y - plateBounds.size.y * 0.18f, grip.z - 0.02f);
-            cake.position += landing - cakeBase;
-            chefRig.Initialize(plateTransform, plate);
-        }
-
-        displayBounds = CombinedBounds(display);
-        float frameFit = Mathf.Min(camera.orthographicSize * 1.65f / displayBounds.size.y,
-            camera.orthographicSize * camera.aspect * 1.45f / displayBounds.size.x);
-        display.localScale *= Mathf.Min(1f, frameFit);
-        displayBounds = CombinedBounds(display);
-        Vector3 center = camera.ViewportToWorldPoint(new Vector3(0.5f, 0.49f, Mathf.Abs(camera.transform.position.z)));
-        center.z = 0f;
-        display.position += center - displayBounds.center;
-        display.SetParent(transform, true);
-        displayBounds = CombinedBounds(display);
+        ResetPresentation();
+        Stage = new GameObject(stageName).transform;
+        return Stage;
     }
 
-    private static Transform CopyDrinkVisuals(Transform source, Transform parent)
+    protected T Own<T>(T asset) where T : Object
     {
-        // Copy only visible artwork: entrance scripts, colliders and particles must not restart.
-        Transform copy = new GameObject("Decorated drink artwork").transform;
-        copy.SetParent(parent, false);
-        foreach (SpriteRenderer original in source.GetComponentsInChildren<SpriteRenderer>(true))
-        {
-            bool visible = original.enabled;
-            for (Transform node = original.transform; node != source && node != null; node = node.parent)
-                visible &= node.gameObject.activeSelf;
-            if (!visible || original.sprite == null || original.name == "base shadow") continue;
-            Transform art = new GameObject(original.name).transform;
-            art.SetParent(copy, false);
-            art.localPosition = source.InverseTransformPoint(original.transform.position);
-            art.localRotation = Quaternion.Inverse(source.rotation) * original.transform.rotation;
-            Vector3 size = original.transform.lossyScale, rootSize = source.lossyScale;
-            art.localScale = new Vector3(size.x / rootSize.x, size.y / rootSize.y, size.z / rootSize.z);
-            SpriteRenderer sprite = art.gameObject.AddComponent<SpriteRenderer>();
-            sprite.sprite = original.sprite;
-            sprite.color = original.color;
-            sprite.flipX = original.flipX;
-            sprite.flipY = original.flipY;
-            sprite.sortingOrder = original.sortingOrder;
-        }
-        return copy;
+        ownedAssets.Add(asset);
+        return asset;
     }
 
-    protected void OnEnable()
+    protected Material CreateSpriteMaterial() => Own(new Material(presentationSpriteShader));
+
+    protected static Transform CreatePart(Transform parent, string partName)
     {
-        if (display != null && !presenting) StartCoroutine(ArriveAndPhotograph(Vector3.left));
+        Transform part = new GameObject(partName).transform;
+        part.SetParent(parent, false);
+        return part;
     }
 
-    protected IEnumerator ArriveAndPhotograph(Vector3 entranceDirection)
+    protected static SpriteRenderer AddSprite(Transform part, Sprite sprite, int layer, int order)
     {
-        presenting = true;
-        Camera camera = Camera.main;
-        Vector3 home = display.position;
-        float offset = camera.orthographic ? camera.orthographicSize * camera.aspect * 2.5f : displayBounds.size.x * 3f;
-        display.position = home + entranceDirection * offset;
-        return OfferAndCapture(camera, home);
+        SpriteRenderer renderer = part.gameObject.AddComponent<SpriteRenderer>();
+        renderer.sprite = sprite;
+        renderer.sortingLayerID = layer;
+        renderer.sortingOrder = order;
+        return renderer;
     }
 
-    private IEnumerator OfferAndCapture(Camera cameraRef, Vector3 home)
+    protected Sprite CreateGraphic(int width, int height, Vector2 pivot, System.Func<Vector2, Color> sample)
     {
-        // Let the model and grip settle off-screen before showing the first frame of the entrance.
-        yield return null;
-        yield return display.DOMove(home, 0.85f).SetEase(Ease.OutCubic).WaitForCompletion();
-        yield return new WaitForSeconds(0.25f);
-        // Arms track the serving plate through the offering gesture, preserving both hand contacts.
-        Vector3 traySize = servingRig.localScale;
-        Vector3 trayPosition = servingRig.localPosition;
-        offering = DOTween.Sequence();
-        offering.Append(servingRig.DOScale(traySize * 1.10f, 0.48f).SetEase(Ease.InOutSine));
-        offering.Join(servingRig.DOLocalMove(trayPosition + Vector3.up * (displayBounds.size.y * 0.025f), 0.48f).SetEase(Ease.InOutSine));
-        offering.Join(DOTween.To(() => chefRig.Offer, value => chefRig.Offer = value, 1f, 0.48f));
-        yield return offering.WaitForCompletion();
-        offering = null;
-        if (SoundManager.Instance != null) SoundManager.Instance.PlaySound(SoundManager.Instance.successSparkleSound);
-        yield return new WaitForSeconds(0.65f);
-        displayBounds = CombinedBounds(display);
-        yield return new WaitForEndOfFrame();
-        Vector3 min = cameraRef.WorldToScreenPoint(displayBounds.min);
-        Vector3 max = cameraRef.WorldToScreenPoint(displayBounds.max);
-        float pad = Mathf.Max(max.x - min.x, max.y - min.y) * 0.12f;
-        int x = Mathf.Clamp(Mathf.FloorToInt(min.x - pad), 0, Screen.width - 1);
-        int y = Mathf.Clamp(Mathf.FloorToInt(min.y - pad), 0, Screen.height - 1);
-        int width = Mathf.Clamp(Mathf.CeilToInt(max.x + pad) - x, 1, Screen.width - x);
-        int height = Mathf.Clamp(Mathf.CeilToInt(max.y + pad) - y, 1, Screen.height - y);
-        photograph = new Texture2D(width, height, TextureFormat.RGB24, false);
-        photograph.ReadPixels(new Rect(x, y, width, height), 0, 0);
-        photograph.Apply();
-        ShowCompletion();
+        var texture = Own(new Texture2D(width, height, TextureFormat.RGBA32, false));
+        texture.wrapMode = TextureWrapMode.Clamp;
+        var pixels = new Color32[width * height];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+            pixels[y * width + x] = sample(new Vector2((x + 0.5f) / width, (y + 0.5f) / height));
+        texture.SetPixels32(pixels);
+        texture.Apply(false, true);
+        return Own(Sprite.Create(texture, new Rect(0f, 0f, width, height), pivot, width, 0, SpriteMeshType.FullRect));
+    }
+
+    protected Sprite CreateSoftDisc() => CreateGraphic(64, 64, Vector2.one * 0.5f, uv =>
+    {
+        float radius = (uv - Vector2.one * 0.5f).magnitude * 2f;
+        return new Color(1f, 1f, 1f, 1f - Mathf.SmoothStep(0f, 1f, radius));
+    });
+
+    protected SpriteRenderer BuildServingBackdrop(Transform stage, Camera camera, int layer, int order)
+    {
+        Sprite artwork = Resources.Load<Sprite>("ServingKitchen");
+        SpriteRenderer backdrop = AddSprite(CreatePart(stage, "Serving kitchen and walkable floor"), artwork, layer, order);
+        backdrop.sharedMaterial = CreateSpriteMaterial();
+        Vector3 size = ViewportPoint(camera, 1f, 1f) - ViewportPoint(camera, 0f, 0f);
+        backdrop.transform.position = ViewportPoint(camera, 0.5f, 0.5f);
+        Vector3 artSize = artwork.bounds.size;
+        float scale = Mathf.Max(size.x / artSize.x, size.y / artSize.y);
+        backdrop.transform.localScale = Vector3.one * scale;
+        backdrop.color = new Color(1f, 1f, 1f, 0f);
+        return backdrop;
+    }
+
+    protected static Vector3 ViewportPoint(Camera camera, float x, float y)
+    {
+        return camera.ViewportToWorldPoint(new Vector3(x, y, camera.WorldToViewportPoint(Vector3.zero).z));
     }
 
     protected static Bounds CombinedBounds(Transform root)
     {
         Bounds result = new Bounds(root.position, Vector3.zero);
         bool first = true;
-        ServingChefRig rig = root.GetComponentInChildren<ServingChefRig>();
         foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>())
         {
-            if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+            if (!renderer.enabled) continue;
             Bounds visible = renderer is SpriteRenderer sprite ? CakeToolScreenBounds.VisibleBounds(sprite) : renderer.bounds;
-            if (!(renderer is SpriteRenderer) && rig != null)
-                visible.SetMinMax(new Vector3(visible.min.x, Mathf.Max(visible.min.y, rig.WaistWorldY), visible.min.z), visible.max);
             if (first) { result = visible; first = false; }
             else result.Encapsulate(visible);
         }
         return result;
+    }
+
+    protected static void PlayCelebration()
+    {
+        if (SoundManager.Instance != null)
+            SoundManager.Instance.PlaySound(SoundManager.Instance.successSparkleSound);
+    }
+
+    protected IEnumerator CaptureCompletion(Camera camera, Bounds subject, Vector2 padding,
+        System.Func<IEnumerator> afterCapture = null)
+    {
+        yield return new WaitForEndOfFrame();
+        Vector3 min = camera.WorldToScreenPoint(subject.min);
+        Vector3 max = camera.WorldToScreenPoint(subject.max);
+        Rect viewport = camera.pixelRect;
+        int left = Mathf.Clamp(Mathf.CeilToInt(viewport.xMin), 0, Screen.width - 1);
+        int bottom = Mathf.Clamp(Mathf.CeilToInt(viewport.yMin), 0, Screen.height - 1);
+        int right = Mathf.Clamp(Mathf.FloorToInt(viewport.xMax), left + 1, Screen.width);
+        int top = Mathf.Clamp(Mathf.FloorToInt(viewport.yMax), bottom + 1, Screen.height);
+        float padX = (max.x - min.x) * padding.x;
+        float padY = (max.y - min.y) * padding.y;
+        int x = Mathf.Clamp(Mathf.FloorToInt(min.x - padX), left, right - 1);
+        int y = Mathf.Clamp(Mathf.FloorToInt(min.y - padY), bottom, top - 1);
+        int width = Mathf.Clamp(Mathf.CeilToInt(max.x + padX) - x, 1, right - x);
+        int height = Mathf.Clamp(Mathf.CeilToInt(max.y + padY) - y, 1, top - y);
+        photograph = Own(new Texture2D(width, height, TextureFormat.RGB24, false));
+        photograph.ReadPixels(new Rect(x, y, width, height), 0, 0);
+        photograph.Apply();
+        if (afterCapture != null) yield return afterCapture();
+        ShowCompletion();
     }
 
     private void ShowCompletion()
@@ -270,23 +175,20 @@ public abstract class ServingFinalPresentation : MonoBehaviour
 
     protected void ResetPresentation()
     {
-        offering?.Kill();
-        offering = null;
-        if (display != null) display.DOKill();
-        if (chef != null) chef.DOKill();
-        if (servingRig != null) servingRig.DOKill();
-        if (display != null)
+        Timeline?.Kill();
+        Timeline = null;
+        if (Stage != null)
         {
-            display.gameObject.SetActive(false);
-            Destroy(display.gameObject);
+            Stage.gameObject.SetActive(false);
+            Destroy(Stage.gameObject);
         }
-        display = chef = servingRig = null;
-        presenting = navigating = false;
-        foreach (Material material in chefMaterials) if (material != null) Destroy(material);
-        chefMaterials.Clear();
+        Stage = null;
+        navigating = false;
         if (winCard != null) winCard.DOKill();
         if (winPhotograph != null) winPhotograph.texture = null;
-        if (photograph != null) Destroy(photograph);
+        if (winPanel != null) winPanel.SetActive(false);
+        foreach (Object asset in ownedAssets) if (asset != null) Destroy(asset);
+        ownedAssets.Clear();
         photograph = null;
     }
 }

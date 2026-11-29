@@ -15,6 +15,8 @@ public sealed class JuiceDecorationController : MonoBehaviour
         public SpriteRenderer target;
         public Sprite[] options;
         public SlideOutObject.ExitDirection entryDirection;
+        [Tooltip("Horizontal shaft position in each straw sprite, measured from left to right.")]
+        public float[] shaftCenters;
         [NonSerialized] public bool complete;
         [NonSerialized] public Vector3 position;
         [NonSerialized] public Vector3 scale;
@@ -32,12 +34,19 @@ public sealed class JuiceDecorationController : MonoBehaviour
     [SerializeField, Min(0.1f)] private float slideDuration = 0.55f;
     private Vector3 categoryHome, optionHome;
     private RectTransform hand;
-    private Coroutine optionGuide;
+    private Coroutine guideRoutine;
     private int current = -1;
-    private bool ready, busy;
+    private bool ready, busy, firstGarnishPlaced;
+    private Vector3 strawSipPoint;
+    // Drinking end of each straw in normalized sprite coordinates, from the bottom-left.
+    private static readonly Vector2[] StrawTips =
+    {
+        new Vector2(0.97f, 0.96f), new Vector2(0.95f, 0.98f), new Vector2(0.23f, 0.91f)
+    };
     public bool IsComplete { get; private set; }
     public Transform Glass => glass;
     public SpriteRenderer GlassFront => glassFront;
+    public Vector3 StrawSipPoint => strawSipPoint;
 
     private void Awake()
     {
@@ -84,7 +93,8 @@ public sealed class JuiceDecorationController : MonoBehaviour
         categoryPanel.localPosition = categoryHome;
         optionPanel.localPosition = optionHome;
         HideGuide();
-        ready = busy = IsComplete = false;
+        ready = busy = IsComplete = firstGarnishPlaced = false;
+        strawSipPoint = Vector3.zero;
         current = -1;
         foreach (Category category in categories)
         {
@@ -111,26 +121,16 @@ public sealed class JuiceDecorationController : MonoBehaviour
         optionPanel.gameObject.SetActive(true);
         SetButtons(false);
         Canvas.ForceUpdateCanvases();
-        Canvas canvas = panelRoot.GetComponentInParent<Canvas>();
-        float offset = Screen.width / Mathf.Max(0.01f, canvas.scaleFactor) + optionPanel.rect.width + 250f;
-        categoryPanel.localPosition = categoryHome + Vector3.right * offset;
-        optionPanel.localPosition = optionHome + Vector3.right * offset;
+        Vector3 offset = PanelTravel();
+        categoryPanel.localPosition = categoryHome + offset;
+        optionPanel.localPosition = optionHome + offset;
         categoryPanel.DOLocalMove(categoryHome, slideDuration).SetEase(Ease.OutCubic);
         yield return optionPanel.DOLocalMove(optionHome, slideDuration).SetEase(Ease.OutCubic).WaitForCompletion();
         busy = false;
         ready = true;
         SetButtons(true);
-        if (hand != null)
-        {
-            // The thin straw sits left of the artwork's center, just below its loop.
-            var strawIcon = (RectTransform)categories[0].button.transform.GetChild(0);
-            hand.position = strawIcon.TransformPoint(Rect.NormalizedToPoint(strawIcon.rect, new Vector2(0.27f, 0.63f)));
-            ShowGuide();
-            DOTween.Sequence().SetTarget(hand)
-                .Append(TapGuide())
-                .AppendInterval(0.55f)
-                .SetLoops(-1);
-        }
+        if (hand != null && categories.Length > 0)
+            StartGuide(categories.Length, CategoryGuidePoint);
     }
 
     private void SetButtons(bool enabled)
@@ -156,12 +156,11 @@ public sealed class JuiceDecorationController : MonoBehaviour
         }
         SetButtons(true);
         int optionCount = Mathf.Min(optionButtons.Length, categories[index].options.Length);
-        if (index == 0 && hand != null && optionCount > 0)
+        if (!firstGarnishPlaced && hand != null && optionCount > 0)
         {
             if (!guideWasVisible)
                 hand.position = ButtonCenter(optionButtons[0]);
-            ShowGuide();
-            optionGuide = StartCoroutine(GuideOptions(optionCount));
+            StartGuide(optionCount, i => ButtonCenter(optionButtons[i]));
         }
     }
 
@@ -172,15 +171,34 @@ public sealed class JuiceDecorationController : MonoBehaviour
         if (index < 0 || index >= category.options.Length) return;
         busy = true;
         SetButtons(false);
+        bool showSelection = hand != null && hand.gameObject.activeSelf;
         HideGuide();
+        if (showSelection)
+        {
+            hand.position = ButtonCenter(optionButtons[index]);
+            ShowGuide();
+        }
         Sprite sprite = category.options[index];
         category.target.sprite = sprite;
         float fit = category.original.bounds.size.y / Mathf.Max(0.01f, sprite.bounds.size.y);
-        category.target.transform.localScale = category.scale * fit;
-        StartCoroutine(PlaceGarnish(category));
+        Transform target = category.target.transform;
+        target.localScale = category.scale * fit;
+        target.localPosition = category.position;
+        if (category.shaftCenters != null && index < category.shaftCenters.Length)
+        {
+            float shaftX = (category.shaftCenters[index] * sprite.rect.width - sprite.pivot.x) / sprite.pixelsPerUnit;
+            float offset = target.TransformVector(new Vector3(shaftX, 0f, 0f)).x;
+            Vector3 position = target.position;
+            position.x = glassFront.transform.position.x - offset;
+            target.position = position;
+            Vector2 tip = StrawTips[Mathf.Min(index, StrawTips.Length - 1)];
+            Vector2 localTip = (Vector2.Scale(tip, sprite.rect.size) - sprite.pivot) / sprite.pixelsPerUnit;
+            strawSipPoint = glass.InverseTransformPoint(target.TransformPoint(localTip));
+        }
+        StartCoroutine(PlaceGarnish(category, target.localPosition));
     }
 
-    private IEnumerator PlaceGarnish(Category category)
+    private IEnumerator PlaceGarnish(Category category, Vector3 landing)
     {
         Transform target = category.target.transform;
         target.gameObject.SetActive(true);
@@ -205,36 +223,67 @@ public sealed class JuiceDecorationController : MonoBehaviour
         }
 
         target.position = camera.ScreenToWorldPoint(screen);
-        yield return target.DOLocalMove(category.position, slideDuration).SetEase(Ease.OutCubic).WaitForCompletion();
+        yield return target.DOLocalMove(landing, slideDuration).SetEase(Ease.OutCubic).WaitForCompletion();
         category.complete = true;
+        firstGarnishPlaced = true;
+        HideGuide();
         current = -1;
-        busy = false;
         foreach (Category remaining in categories)
         {
             if (remaining.complete)
                 continue;
 
+            busy = false;
             SetButtons(true);
             yield break;
         }
 
-        IsComplete = true;
         ready = false;
-        SetButtons(false);
+        Vector3 exit = PanelTravel();
+        float exitDuration = slideDuration * 0.65f;
+        categoryPanel.DOLocalMove(categoryHome + exit, exitDuration).SetEase(Ease.InCubic);
+        yield return optionPanel.DOLocalMove(optionHome + exit, exitDuration).SetEase(Ease.InCubic).WaitForCompletion();
         panelRoot.gameObject.SetActive(false);
+        IsComplete = true;
+        busy = false;
         mode.ConfirmToppings();
     }
 
-    private IEnumerator GuideOptions(int optionCount)
+    private Vector3 PanelTravel()
+    {
+        Canvas canvas = panelRoot.GetComponentInParent<Canvas>();
+        float distance = Screen.width / Mathf.Max(0.01f, canvas.scaleFactor) + optionPanel.rect.width + 250f;
+        return Vector3.right * distance;
+    }
+
+    private Vector3 CategoryGuidePoint(int index)
+    {
+        Category category = categories[index];
+        if (category.shaftCenters == null || category.shaftCenters.Length == 0)
+            return ButtonCenter(category.button);
+
+        var icon = (RectTransform)category.button.transform.GetChild(0);
+        return icon.TransformPoint(Rect.NormalizedToPoint(icon.rect, new Vector2(0.27f, 0.63f)));
+    }
+
+    private void StartGuide(int count, Func<int, Vector3> point)
+    {
+        if (current < 0)
+            hand.position = point(0);
+        ShowGuide();
+        guideRoutine = StartCoroutine(CycleGuide(count, point));
+    }
+
+    private IEnumerator CycleGuide(int count, Func<int, Vector3> point)
     {
         int index = 0;
         while (true)
         {
-            yield return hand.DOMove(ButtonCenter(optionButtons[index]), 0.28f)
+            yield return hand.DOMove(point(index), 0.28f)
                 .SetEase(Ease.InOutSine).WaitForCompletion();
             yield return TapGuide().WaitForCompletion();
             yield return new WaitForSeconds(0.32f);
-            index = (index + 1) % optionCount;
+            index = (index + 1) % count;
         }
     }
 
@@ -255,10 +304,10 @@ public sealed class JuiceDecorationController : MonoBehaviour
 
     private void HideGuide()
     {
-        if (optionGuide != null)
+        if (guideRoutine != null)
         {
-            StopCoroutine(optionGuide);
-            optionGuide = null;
+            StopCoroutine(guideRoutine);
+            guideRoutine = null;
         }
         if (hand == null) return;
         hand.DOKill();

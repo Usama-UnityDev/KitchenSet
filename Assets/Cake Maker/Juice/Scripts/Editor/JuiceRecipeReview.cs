@@ -60,8 +60,7 @@ public static class JuiceRecipeReview
             label.text = label.text.Replace("Cake Mode", "Juice Mode");
         var presentData = new SerializedObject(presentation);
         Set(presentData, "winPanel", win);
-        foreach (string field in new[] { "chefSprite", "chefModelShader", "presentationSpriteShader" })
-            Set(presentData, field, cakeData.FindProperty(field).objectReferenceValue);
+        Set(presentData, "presentationSpriteShader", cakeData.FindProperty("presentationSpriteShader").objectReferenceValue);
         foreach (string field in new[] { "winCard", "winPhotograph", "winPhotoAspect", "nextModeButton" })
         {
             Component original = (Component)cakeData.FindProperty(field).objectReferenceValue;
@@ -102,6 +101,11 @@ public static class JuiceRecipeReview
             category.FindPropertyRelative("entryDirection").enumValueIndex = (int)directions[i];
             category.FindPropertyRelative("button").objectReferenceValue = panels.Find("Guide/" + names[i]).GetComponent<Button>();
             category.FindPropertyRelative("target").objectReferenceValue = recipe.Find("GlassDecor/" + targets[i]).GetComponent<SpriteRenderer>();
+            var shafts = category.FindPropertyRelative("shaftCenters");
+            float[] shaftCenters = { 0.28f, 0.30f, 0.27f };
+            shafts.arraySize = i == 0 ? shaftCenters.Length : 0;
+            for (int j = 0; j < shafts.arraySize; j++)
+                shafts.GetArrayElementAtIndex(j).floatValue = shaftCenters[j];
             var options = category.FindPropertyRelative("options");
             options.arraySize = 3;
             for (int j = 0; j < 3; j++)
@@ -131,7 +135,7 @@ public static class JuiceRecipeReview
         if (home == null) buildScenes.Add(new EditorBuildSettingsScene(homeScene, true));
         else home.enabled = true;
         EditorBuildSettings.scenes = buildScenes.ToArray();
-        Debug.Log("Juice Recipe 3 configured: three garnishes, right glass exit, two-hand serving and scene win panel.");
+        Debug.Log("Juice Recipe 3 configured: three garnishes, right glass exit, mascot photo finale and scene win panel.");
     }
 
     private static Transform Root(Scene scene, string name) => scene.GetRootGameObjects().Single(go => go.name == name).transform;
@@ -217,7 +221,19 @@ public sealed class JuiceRecipeReviewRunner : MonoBehaviour
         Vector3 strawShaft = strawIcon.TransformPoint(Rect.NormalizedToPoint(strawIcon.rect, new Vector2(0.27f, 0.63f)));
         Require(hand.gameObject.activeSelf && Vector3.Distance(hand.position, strawShaft) < 0.5f,
             "The pointer missed the straw artwork");
-        int[] order = { 0, 2, 1 };
+        foreach (var category in categories)
+        {
+            category.button.onClick.Invoke();
+            foreach (Button reference in options)
+            {
+                float guideDeadline = Time.time + 2.9f;
+                while (!PointsAt(hand, reference) && Time.time < guideDeadline)
+                    yield return null;
+                Require(PointsAt(hand, reference), "The pointer skipped an option in " + category.name);
+            }
+        }
+
+        int[] order = { 2, 1, 0 };
         Camera camera = Camera.main;
         for (int step = 0; step < order.Length; step++)
         {
@@ -225,64 +241,97 @@ public sealed class JuiceRecipeReviewRunner : MonoBehaviour
             var category = categories[index];
             Vector3 home = category.target.transform.position;
             category.button.onClick.Invoke();
-            Require(hand.gameObject.activeSelf == (index == 0), "The pointer must only guide the straw");
-            if (index == 0)
-            {
-                foreach (Button reference in options)
-                {
-                    float guideDeadline = Time.time + 1.5f;
-                    while (!PointsAt(hand, reference) && Time.time < guideDeadline)
-                        yield return null;
-                    Require(PointsAt(hand, reference), "The pointer skipped a straw option");
-                }
-            }
+            Require(hand.gameObject.activeSelf == (step == 0), "The pointer must guide only the first placement");
             int option = (step + 1) % 3;
             options[option].onClick.Invoke();
-            Require(category.target.gameObject.activeSelf && !hand.gameObject.activeSelf, "Option click did not start placement");
+            Require(category.target.gameObject.activeSelf, "Option click did not start placement");
             Vector3 entry = camera.WorldToViewportPoint(category.target.transform.position);
             Require(index == 0 ? entry.y > 1f : index == 1 ? entry.x > 1f : entry.x < 0f, "Garnish entered from the wrong edge");
             yield return new WaitForSeconds(0.65f);
             Require(category.complete && !category.button.interactable, "Completed category was not locked");
-            Require(category.target.sprite == category.options[option] && Vector3.Distance(category.target.transform.position, home) < 0.01f,
-                "Garnish did not land at its authored position");
+            Require(!hand.gameObject.activeSelf, "The pointer stayed visible after placement");
+            Require(category.target.sprite == category.options[option], "Selected garnish sprite was lost");
+            if (index == 0)
+            {
+                Sprite sprite = category.target.sprite;
+                float shaftX = (category.shaftCenters[option] * sprite.rect.width - sprite.pivot.x) / sprite.pixelsPerUnit;
+                Require(Mathf.Abs(category.target.transform.TransformPoint(new Vector3(shaftX, 0f, 0f)).x -
+                    controller.GlassFront.transform.position.x) < 0.01f, "Straw shaft missed the center of the glass");
+            }
+            else
+                Require(Vector3.Distance(category.target.transform.position, home) < 0.01f, "Garnish missed its authored position");
             Require(!win.activeSelf && controller.Glass.gameObject.activeSelf, "Glass finalized before the end of decoration");
         }
-        Require(controller.IsComplete, "All three placements did not finalize the glass");
+        float completeDeadline = Time.time + 1f;
+        while (!controller.IsComplete && Time.time < completeDeadline)
+            yield return null;
+        Require(controller.IsComplete && !panel.gameObject.activeSelf, "All three placements did not close the panels");
         float end = Time.realtimeSinceStartup + 15f;
-        bool slidRight = false;
+        bool slidRight = false, popped = false;
         float slideStarted = -1f;
         float glassCleared = -1f;
         while (controller.Glass.gameObject.activeSelf && Time.realtimeSinceStartup < end)
         {
             if (slideStarted < 0f && controller.Glass.position.x > glassPosition.x + 0.01f)
                 slideStarted = Time.time;
+            if (slideStarted < 0f)
+                popped |= controller.Glass.position.y > glassPosition.y + 0.01f &&
+                    controller.Glass.localScale.x > glassScale.x * 1.04f;
             if (glassCleared < 0f && camera.WorldToViewportPoint(controller.GlassFront.bounds.min).x > 1f)
                 glassCleared = Time.time;
             slidRight |= camera.WorldToViewportPoint(controller.Glass.position).x > 1f;
             yield return null;
         }
-        Require(slidRight && !controller.Glass.gameObject.activeSelf, "Glass did not exit right");
+        Require(popped && slidRight && !controller.Glass.gameObject.activeSelf, "Glass did not pop up and exit right");
         Require(slideStarted >= 0f && glassCleared - slideStarted > 0.7f, "The glass crossed the screen too quickly");
         var presentation = Object.FindFirstObjectByType<JuiceFinalPresentation>();
         Transform display = null;
         while (display == null && Time.realtimeSinceStartup < end)
         {
-            display = presentation.transform.Find("Chef carrying the juice");
+            display = presentation.transform.Find("Juice photo studio");
             if (display == null) yield return null;
         }
-        Require(display != null && camera.WorldToViewportPoint(display.position).x > 1f && !win.activeSelf,
-            "The chef did not enter from the right after the glass exit");
+        Transform mascot = display != null ? display.Find("Juice bar mascot") : null;
+        Require(mascot != null && !win.activeSelf,
+            "The juice mascot did not enter after the glass exit");
+        Transform reactionHand = mascot.Find("Hips/Spine/Reaction arm shoulder/Reaction arm elbow/Reaction arm wrist");
+        Transform lips = mascot.Find("Hips/Spine/Neck/Straw contact");
+        Require(reactionHand != null && lips != null, "The mascot is missing its tasting rig");
+        Transform served = display.Find("Player decorated juice glass");
+        Require(served != null && !served.gameObject.activeSelf, "The serving glass appeared before the entrance started");
+        float entranceX = mascot.position.x;
+        while (!served.gameObject.activeSelf && Time.realtimeSinceStartup < end) yield return null;
+        Require(mascot.position.x > entranceX && !win.activeSelf, "The mascot did not enter before tasting");
+
+        while (served.eulerAngles.z < 23.8f && Time.realtimeSinceStartup < end) yield return null;
+        Transform artwork = served.Find("Decorated glass artwork");
+        Vector3 sipTip = artwork.TransformPoint(controller.StrawSipPoint);
+        Require(!win.activeSelf && served.eulerAngles.z >= 23.8f &&
+            Vector2.Distance(camera.WorldToViewportPoint(lips.position), camera.WorldToViewportPoint(sipTip)) < 0.012f,
+            "The mascot did not sip from the selected straw");
+        ScreenCapture.CaptureScreenshot("Temp/JuiceReview/sip.png");
+
+        while ((served.eulerAngles.z > 0.1f || reactionHand.position.x > mascot.position.x - camera.orthographicSize * 0.45f)
+            && Time.realtimeSinceStartup < end) yield return null;
+        Require(!win.activeSelf && served.eulerAngles.z <= 0.1f &&
+            reactionHand.position.x <= mascot.position.x - camera.orthographicSize * 0.45f,
+            "The photo appeared before the glass was set down and the thumbs-up was visible");
+        foreach (var art in mascot.GetComponentsInChildren<SpriteRenderer>())
+        {
+            Vector3 min = camera.WorldToViewportPoint(art.bounds.min);
+            Vector3 max = camera.WorldToViewportPoint(art.bounds.max);
+            Require(min.x > 0f && min.y > 0f && max.x < 1f && max.y < 1f, "Part of the mascot is outside the final frame");
+        }
+        ScreenCapture.CaptureScreenshot("Temp/JuiceReview/mascot-finale.png");
         while (!win.activeSelf && Time.realtimeSinceStartup < end) yield return null;
         Require(win.activeSelf && presentation.Photograph != null, "Serving did not produce the win photograph");
         Require(!controller.Glass.gameObject.activeSelf, "Original glass failed to slide out");
-        Require(Object.FindFirstObjectByType<ServingChefRig>() != null, "Two-hand chef rig missing");
-        Transform served = presentation.transform.Find("Chef carrying the juice/Held decorated glass/Player decorated juice glass");
         Require(served != null && served.GetComponentsInChildren<SpriteRenderer>().Length >= 6, "Serving copy lost juice or decorations");
         File.WriteAllBytes("Temp/JuiceReview/served-drink.png", presentation.Photograph.EncodeToPNG());
         yield return new WaitForSeconds(0.5f);
         ScreenCapture.CaptureScreenshot("Temp/JuiceReview/win.png");
         yield return new WaitForSeconds(0.4f);
-        Finish(true, "Straw pointer touches the category and all three options in order. The glass clears the right edge at the slower pace before chef and win.");
+        Finish(true, "All three categories guide the first placement, the straw is centered, and the mascot enters, sips from the selected straw, reacts and appears in the win photograph.");
     }
 
     private static bool PointsAt(RectTransform hand, Button button)

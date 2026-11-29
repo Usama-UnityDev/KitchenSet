@@ -241,7 +241,8 @@ public sealed class JuiceModeController : MonoBehaviour
 
     private IEnumerator PresentFinalDrink()
     {
-        yield return finalPresentation.PrepareAndPresentDrink(finalDecoration.Glass, finalDecoration.GlassFront, finalGlassExit);
+        yield return finalPresentation.PrepareAndPresentDrink(finalDecoration.Glass, finalDecoration.GlassFront,
+            finalDecoration.StrawSipPoint, finalGlassExit);
         finalTransition = null;
         phase = Phase.Won;
     }
