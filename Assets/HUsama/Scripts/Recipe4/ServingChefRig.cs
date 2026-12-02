@@ -6,7 +6,7 @@ public class ServingChefRig : MonoBehaviour
 {
     [SerializeField] private Transform plateGrip;
     [SerializeField, Range(0f, 1f)] private float positionWeight = 1f;
-    [SerializeField, Range(0f, 1f)] private float rotationWeight = 0.8f;
+    [SerializeField, Range(0f, 1f)] private float rotationWeight;
 
     private Animator animator;
 

@@ -60,7 +60,7 @@ public static class ServingChefPreview
             .Invoke(presentation, new[] { Field(recipe, "cakeItems") });
         SequentialAnimatorController.Instance.StartSequence(presentation.gameObject);
         Directory.CreateDirectory("Temp/CodexServingChef/Frames");
-        frame = 0; nextFrame = Time.time; captureEnd = Time.time + 3.1f;
+        frame = 0; nextFrame = Time.time; captureEnd = Time.time + 12f;
         EditorApplication.update -= CaptureFrame;
         EditorApplication.update += CaptureFrame;
         EditorApplication.update -= Capture;
@@ -69,7 +69,7 @@ public static class ServingChefPreview
 
     private static void CaptureFrame()
     {
-        if (!EditorApplication.isPlaying || Time.time > captureEnd)
+        if (!EditorApplication.isPlaying || presentation == null || presentation.Photograph != null || Time.time > captureEnd)
         { EditorApplication.update -= CaptureFrame; return; }
         if (Time.time < nextFrame || Camera.main == null) return;
         nextFrame = Time.time + 1f / 12f;

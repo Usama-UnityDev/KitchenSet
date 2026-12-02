@@ -40,7 +40,7 @@ public class CakeFinalPresentation : ServingFinalPresentation
     [SerializeField, Min(0.05f)] private float walkSpeed = 1f;
     [SerializeField, Min(0.05f)] private float idleSpeed = 1f;
     [SerializeField, Min(0.05f)] private float beckonSpeed = 1f;
-    [SerializeField, Min(0.1f), Tooltip("Number of walk loops between the Entrance and Standing Spot.")]
+    [SerializeField, Min(0.1f), Tooltip("Walk cycles between the Entrance and Standing Spot. Enable Loop Time on repeating Walk replacement clips.")]
     private float walkCycles = 3.5f;
     [SerializeField, Min(0f)] private float idleBeforeBeckon = 0.6f;
     [SerializeField, Min(0f)] private float photoDelay = 0.25f;
@@ -71,19 +71,32 @@ public class CakeFinalPresentation : ServingFinalPresentation
         Vector3 size = cakeRoot.localScale;
         yield return cakeRoot.DOScale(size * cakePopScale, cakePopUpTime).SetEase(Ease.OutSine).WaitForCompletion();
         yield return cakeRoot.DOScale(size, cakePopDownTime).SetEase(Ease.OutBack).WaitForCompletion();
-        if (exit != null)
-        {
-            exit.direction = SlideOutObject.ExitDirection.Right;
-            exit.enabled = true;
-            while (cakeRoot.gameObject.activeSelf)
-                yield return null;
-        }
+        if (exit != null && exit.gameObject.activeInHierarchy)
+            yield return PlayCakeExit(exit);
 
         BuildPlatedCake(cakeItems);
         if (SequentialAnimatorController.Instance != null)
             SequentialAnimatorController.Instance.StartSequence(gameObject);
         else
             gameObject.SetActive(true);
+    }
+
+    private static IEnumerator PlayCakeExit(SlideOutObject exit)
+    {
+        bool finished = false;
+        void OnCompleted() => finished = true;
+
+        exit.Completed += OnCompleted;
+        try
+        {
+            exit.enabled = true;
+            while (!finished && exit.isActiveAndEnabled)
+                yield return null;
+        }
+        finally
+        {
+            exit.Completed -= OnCompleted;
+        }
     }
 
     private IEnumerator SprinkleShower()
@@ -142,11 +155,9 @@ public class CakeFinalPresentation : ServingFinalPresentation
     private void OnEnable()
     {
         if (presentationCamera == null || background == null || chefAnimator == null || chefTravel == null ||
-            chefFacing == null || entrance == null || standingSpot == null ||
-            !chefAnimator.isHuman || !chefAnimator.HasState(BaseLayer, Walk) ||
-            !chefAnimator.HasState(BaseLayer, Idle) || !chefAnimator.HasState(BaseLayer, Beckon))
+            chefFacing == null || entrance == null || standingSpot == null || chefAnimator.runtimeAnimatorController == null)
         {
-            Debug.LogError("Assign the Recipe 5 scene references and a Humanoid Animator using the Walk, Idle and Beckon states.", this);
+            Debug.LogError("Assign the Recipe 5 scene references and Chef Animator controller.", this);
             return;
         }
 
@@ -156,12 +167,16 @@ public class CakeFinalPresentation : ServingFinalPresentation
     private IEnumerator PresentCake()
     {
         Vector3 start = entrance.position;
+        float cycles = walkCycles;
         Quaternion trayRotation = trayPresentation != null ? trayPresentation.rotation : Quaternion.identity;
         if (keepEntranceOffscreen)
         {
             float depth = presentationCamera.WorldToViewportPoint(start).z;
             float left = presentationCamera.ViewportToWorldPoint(new Vector3(0f, 0f, depth)).x;
             start.x = Mathf.Min(start.x, left - entranceClearance);
+            float authoredDistance = Vector3.Distance(entrance.position, standingSpot.position);
+            if (authoredDistance > 0.01f)
+                cycles *= Vector3.Distance(start, standingSpot.position) / authoredDistance;
         }
 
         chefTravel.position = start;
@@ -172,7 +187,15 @@ public class CakeFinalPresentation : ServingFinalPresentation
         if (backgroundFade > 0f)
             Timeline = DOTween.Sequence().SetLink(gameObject).Append(background.DOFade(1f, backgroundFade));
 
+        yield return null;
         chefAnimator.Rebind();
+        if (!chefAnimator.isHuman || !chefAnimator.HasState(BaseLayer, Walk) ||
+            !chefAnimator.HasState(BaseLayer, Idle) || !chefAnimator.HasState(BaseLayer, Beckon))
+        {
+            Debug.LogError("The Recipe 5 Chef Animator needs a Humanoid Avatar and Walk, Idle and Beckon states.", this);
+            yield break;
+        }
+
         chefAnimator.SetFloat(WalkSpeed, walkSpeed);
         chefAnimator.SetFloat(IdleSpeed, idleSpeed);
         chefAnimator.SetFloat(BeckonSpeed, beckonSpeed);
@@ -182,7 +205,7 @@ public class CakeFinalPresentation : ServingFinalPresentation
         float progress;
         do
         {
-            progress = Mathf.Clamp01(chefAnimator.GetCurrentAnimatorStateInfo(BaseLayer).normalizedTime / walkCycles);
+            progress = Mathf.Clamp01(chefAnimator.GetCurrentAnimatorStateInfo(BaseLayer).normalizedTime / cycles);
             chefTravel.position = Vector3.LerpUnclamped(start, standingSpot.position, walkTravel.Evaluate(progress));
             chefFacing.rotation = Quaternion.SlerpUnclamped(entrance.rotation, standingSpot.rotation, faceAudience.Evaluate(progress));
             if (trayPresentation != null)
