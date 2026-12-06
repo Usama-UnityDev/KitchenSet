@@ -170,10 +170,10 @@ AnimatorStateMachine:
     m_Position: {x: 270, y: 120, z: 0}
   - serializedVersion: 1
     m_State: {fileID: -4915002146370149184}
-    m_Position: {x: 500, y: 120, z: 0}
+    m_Position: {x: 520, y: 250, z: 0}
   - serializedVersion: 1
     m_State: {fileID: -6271390969171706089}
-    m_Position: {x: 740, y: 120, z: 0}
+    m_Position: {x: 800, y: 170, z: 0}
   m_ChildStateMachines: []
   m_AnyStateTransitions: []
   m_EntryTransitions: []
